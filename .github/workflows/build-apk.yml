@@ -183,16 +183,17 @@ jobs:
                   export YARN_ENABLE_IMMUTABLE_INSTALLS=false
                   yarn install
 
-            # The README of the project says it needs the (unreleased) NativeScript CLI fork farfromrefug/nativescript-cli.
+            # The project needs the NativeScript CLI fork Akylas/nativescript-cli (it reads runtimePackageName / corePackageName /
+            # webpackPackageName / buildPath from nativescript.config.js; farfromrefug/main and stock npm do not).
             # Build it; if that fails fall back to the stock CLI from npm.
             - name: NativeScript CLI
               shell: bash
               run: |
                   set -euo pipefail
-                  if git clone --depth 1 https://github.com/farfromrefug/nativescript-cli.git "$RUNNER_TEMP/ns-cli" \
-                      && (cd "$RUNNER_TEMP/ns-cli" && npm run setup && npx tsc) \
+                  if git clone --depth 1 https://github.com/Akylas/nativescript-cli.git "$RUNNER_TEMP/ns-cli" \
+                      && (cd "$RUNNER_TEMP/ns-cli" && npm run setup && npm run build) \
                       && "$RUNNER_TEMP/ns-cli/bin/ns" --version; then
-                      echo "using the farfromrefug CLI fork"
+                      echo "using the Akylas CLI fork"
                       echo "$RUNNER_TEMP/ns-cli/bin" >> "$GITHUB_PATH"
                   else
                       echo "::warning::CLI fork unavailable, using nativescript@${NS_CLI_VERSION} from npm"
