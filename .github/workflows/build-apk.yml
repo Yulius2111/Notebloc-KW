@@ -246,6 +246,54 @@ jobs:
                   console.log('resolved:', r, 'framework dir exists:', fs.existsSync(path.join(path.dirname(r), 'framework')));
                   JS
 
+            # DocumentOCR.cpp assigns a capturing lambda to tesseract's progress_callback2. That only compiles with the author's
+            # patched tesseract; the stock tesseract 5.5.1 we build/download declares a plain function pointer. Pass the state through
+            # ETEXT_DESC::cancel_this instead (works with both). Applied to the real copy and the one inside the plugin.
+            - name: Patch OCR progress callback for stock tesseract
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  python3 - cpp/src/DocumentOCR.cpp plugin-nativeprocessor/platforms/android/cpp/src/DocumentOCR.cpp <<'PY'
+                  import sys, re
+                  START = "    std::optional<tesseract::ETEXT_DESC> monitor;\n"
+                  END = "        monitor->progress_callback2 = progressCallback;\n    }\n"
+                  NEW = '''    std::optional<tesseract::ETEXT_DESC> monitor;
+                      int16_t lastProgress = 0;
+                      // state for a capture-less callback: stock tesseract declares progress_callback2 as a plain function pointer
+                      struct OcrProgressCtx {
+                          int16_t* lastProgress;
+                          const std::optional<std::function<void(int)>>* cb;
+                          int* done;
+                          int* count;
+                      };
+                      OcrProgressCtx progressCtx{&lastProgress, &progressLambda, &boundRectDone, &boundRectsCount};
+                      if (progressLambda != std::nullopt) {
+                          auto progressCallback = [] (tesseract::ETEXT_DESC* monitor, int left, int right, int top, int bottom) -> bool {
+                              auto* ctx = static_cast<OcrProgressCtx*>(monitor->cancel_this);
+                              int16_t progress = monitor->progress;
+                              if (progress > *ctx->lastProgress) {
+                                  (*ctx->cb).value()(*ctx->done + progress / *ctx->count);
+                                  *ctx->lastProgress = progress;
+                              }
+                              return true;
+                          };
+                          monitor = tesseract::ETEXT_DESC();
+                          monitor->cancel_this = &progressCtx;
+                          monitor->progress_callback2 = progressCallback;
+                      }
+                  '''
+                  for path in sys.argv[1:]:
+                      s = open(path, encoding='utf-8').read()
+                      if 'OcrProgressCtx' in s:
+                          print('already patched:', path); continue
+                      i = s.find(START); j = s.find(END, i)
+                      if i < 0 or j < 0:
+                          print('::warning::OCR progress block not found in', path); continue
+                      s = s[:i] + NEW + s[j+len(END):]
+                      open(path, 'w', encoding='utf-8').write(s)
+                      print('patched:', path)
+                  PY
+
             - name: Build APK
               shell: bash
               run: |
