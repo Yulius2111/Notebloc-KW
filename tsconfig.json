@@ -1,0 +1,30 @@
+{
+    "extends": "./tools/tsconfig",
+    "compilerOptions": {
+        "baseUrl": ".",
+        "paths": {
+            "~/*": ["./app/*"],
+            "@shared/*": ["./tools/app/*"],
+            "kiss-orm": ["node_modules/@akylas/kiss-orm"],
+            "kiss-orm/*": ["node_modules/@akylas/kiss-orm/*"],
+            "@nativescript/core": ["node_modules/@akylas/nativescript"],
+            "@nativescript/core/*": ["node_modules/@akylas/nativescript/*"],
+            "plugin-nativeprocessor": ["plugin-nativeprocessor"],
+            "plugin-nativeprocessor/*": ["plugin-nativeprocessor/*"],
+            "plugin-zip": ["plugin-zip"],
+            "plugin-zip/*": ["plugin-zip/*"]
+        }
+    },
+    "include": [
+        "app/**/*",
+        "tools/app/**/*",
+        "typings/*.d.ts",
+        "plugin-nativeprocessor/*.ts",
+        "plugin-nativeprocessor/typings",
+        "plugin-zip/*.ts",
+        "plugin-zip/typings",
+        "plugin-shared/*.ts",
+        "plugin-shared/typings"
+    ],
+    "exclude": ["app/**/*.test.ts", "tools/app/db/**/*"]
+}

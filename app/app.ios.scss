@@ -1,0 +1,140 @@
+@import './app.common';
+
+button {
+    // material3 basic design
+    shape: round;
+}
+button[variant='outline'] {
+    ripple-color: var(--colorPrimary);
+    color: var(--colorPrimary);
+}
+
+canvasview,
+canvaslabel,
+.fabHolder {
+    ios-ignore-safe-area: true;
+}
+
+htmllabel,
+label,
+button,
+textfield,
+textview,
+checkbox {
+    ios-a11y-adjusts-font-size: true;
+}
+
+checkbox {
+    off-animation-type: 3;
+    on-animation-type: 3;
+    on-check-color: var(--colorOnPrimary);
+    on-tint-color: var(--colorPrimary);
+}
+
+switch {
+    on-background-color: var(--colorPrimary);
+}
+
+// button[variant=flat],button[variant=contained] {
+//     color: var(--colorOnPrimary);
+// }
+card {
+    // material3 basic design
+    shape: medium;
+}
+
+.fab {
+    shape: medium;
+    elevation: 2;
+    // width: calc(56 * var(--fontScale));
+    // height: calc(56 * var(--fontScale));
+}
+.small-fab {
+    shape: small;
+    elevation: 2;
+    // width: calc(40 * var(--fontScale));
+    // height: calc(40 * var(--fontScale));
+}
+
+textfield[variant='none'] {
+    padding: 0;
+}
+
+.pageContent,
+.pageContent > collectionview {
+    ios-overflow-safe-area: true;
+}
+
+.card {
+    margin: 4 16;
+    border-radius: 12;
+}
+
+.listAppBar {
+    font-size: 30;
+    font-weight: 700;
+}
+
+// the primary button is a 44 tall capsule
+button[variant='prominentGlass'],
+button[variant='contained'] {
+    height: 44;
+}
+
+// disabled: the system fill and the tertiary label, like a native button
+button[variant='contained']:disabled {
+    background-color: #7878801f;
+    color: #3c3c434d;
+
+    .ns-dark &,
+    .ns-black & {
+        background-color: #7878803d;
+        color: #ebebf54d;
+    }
+}
+
+.sheetHeaderTitle {
+    font-size: 17;
+    font-weight: bold;
+    text-align: center;
+}
+
+// capsule text fields: the system fill, 12% gray in light and 24% in dark
+textfield[variant='outline'],
+textview[variant='outline'] {
+    background-color: #7878801f;
+    border-radius: 24;
+    font-size: 17;
+    padding: 0 16;
+
+    .ns-dark &,
+    .ns-black & {
+        background-color: #7878803d;
+    }
+}
+textfield[variant='outline'] {
+    height: 48;
+}
+textview[variant='outline'] {
+    min-height: 84;
+    padding: 12 16;
+}
+
+// a field: 48 tall and 4 around
+.formRow {
+    height: 56;
+}
+
+textfield[variant='outline']:focus,
+textview[variant='outline']:focus {
+    border-color: var(--colorPrimary);
+    border-width: 1.5;
+}
+
+// a settings section: the small caps title over the inset grouped rows
+.settingsSectionHeader {
+    color: var(--colorOnSurfaceVariant);
+    font-size: 13;
+    padding: 20 32 6 32;
+    text-transform: uppercase;
+}

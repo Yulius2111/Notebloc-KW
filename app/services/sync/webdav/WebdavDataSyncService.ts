@@ -1,0 +1,105 @@
+import { File, Folder, path } from '@nativescript/core';
+import { type OCRDocument } from '~/models/OCRDocument';
+import { networkService } from '~/services/api';
+import { DocumentEvents } from '~/services/documents';
+import { BaseDataSyncService, BaseDataSyncServiceOptions } from '~/services/sync/BaseDataSyncService';
+import { SERVICES_SYNC_MASK } from '~/services/sync/types';
+import { WebdavSyncOptions, createWebdavClientFromConfig, normalizeRemoteFolder } from '~/services/sync/webdav/Webdav';
+import { FileStat, GetFileContentsOptions, ResponseData, WebDAVClient } from '~/webdav';
+
+export interface WebdavDataSyncOptions extends BaseDataSyncServiceOptions, WebdavSyncOptions {}
+
+export class WebdavDataSyncService extends BaseDataSyncService {
+    shouldSync(force?: boolean, event?: DocumentEvents) {
+        return (force || (event && this.autoSync)) && networkService.connected;
+    }
+    static type = 'webdav_data';
+    type = WebdavDataSyncService.type;
+    syncMask = SERVICES_SYNC_MASK[WebdavDataSyncService.type];
+    remoteURL;
+    username;
+    authType;
+    client: WebDAVClient;
+    token;
+    password;
+
+    stop() {}
+    static start(config?: { id: number; [k: string]: any }) {
+        if (config) {
+            const service = WebdavDataSyncService.getOrCreateInstance();
+            Object.assign(service, config, { remoteFolder: normalizeRemoteFolder(config.remoteFolder) });
+            DEV_LOG && console.log('WebdavDataSyncService', 'start', JSON.stringify(config), service.autoSync);
+            service.client = createWebdavClientFromConfig(config);
+            return service;
+        }
+    }
+    override async ensureRemoteFolder() {
+        const normalized = normalizeRemoteFolder(this.remoteFolder);
+        DEV_LOG && console.log('ensureRemoteFolder', normalized);
+        if (!normalized || normalized === '/') {
+            return;
+        }
+        const collectionPath = normalized.endsWith('/') ? normalized : `${normalized}/`;
+        if (!(await this.client.exists(collectionPath))) {
+            return this.client.createDirectory(normalized, { recursive: true });
+        }
+    }
+
+    override async getRemoteFolderDirectories(relativePath: string) {
+        return this.client.getDirectoryContents(path.join(this.remoteFolder, relativePath), { includeSelf: false, details: false }) as Promise<FileStat[]>;
+    }
+
+    override getFileContents<V extends 'binary' | 'text' | 'file' | 'json' = 'json'>(filePath: string, options?: GetFileContentsOptions & { format?: V }): Promise<ResponseData<V>> {
+        return this.client.getFileContents(filePath, options);
+    }
+
+    override async sendFolderToRemote(folder: Folder, remoteRelativePath: string) {
+        const remotePath = path.join(this.remoteFolder, remoteRelativePath);
+        DEV_LOG && console.log('sendFolderToWebDav', folder.path, remotePath);
+        try {
+            await this.client.createDirectory(remotePath, { recursive: false });
+        } catch (error) {
+            if (error.statusCode !== 405) {
+                throw error;
+            }
+        }
+
+        const entities = await folder.getEntities();
+        for (let index = 0; index < entities.length; index++) {
+            const entity = entities[index];
+            if (entity instanceof File) {
+                await this.putFileContents(path.join(remotePath, entity.name), entity.path);
+            } else {
+                await this.sendFolderToRemote(Folder.fromPath(entity.path), path.join(remoteRelativePath, entity.name));
+            }
+        }
+    }
+    override async fileExists(filename: string) {
+        return this.client.exists(path.join(this.remoteFolder, filename));
+    }
+
+    override async getFileFromRemote(filename: string, document?: OCRDocument) {
+        const remoteDocPath = document ? path.join(this.remoteFolder, document.id) : this.remoteFolder;
+        const result = await this.client.getFileContents(path.join(remoteDocPath, filename), {
+            format: 'text'
+        });
+        DEV_LOG && console.log('getFileFromRemote', result);
+        return result;
+    }
+
+    override async putFileContents(relativePath: string, localFilePath: string, options?) {
+        if (!relativePath.startsWith(this.remoteFolder)) {
+            relativePath = path.join(this.remoteFolder, relativePath);
+        }
+        return this.client.putFileContents(relativePath, File.fromPath(localFilePath), options);
+    }
+    override putFileContentsFromData(relativePath: string, data: string, options?) {
+        if (!relativePath.startsWith(this.remoteFolder)) {
+            relativePath = path.join(this.remoteFolder, relativePath);
+        }
+        return this.client.putFileContents(relativePath, data, options);
+    }
+    override async deleteFile(relativePath: string) {
+        return this.client.deleteFile(relativePath);
+    }
+}

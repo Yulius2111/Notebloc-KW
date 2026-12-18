@@ -1,0 +1,90 @@
+@import './app.common';
+checkbox {
+    margin-right: 0;
+}
+
+// the buttons have no side padding by default: the classes of the icon ones (padding: 0) are more specific
+button {
+    padding-left: 20;
+    padding-right: 20;
+}
+
+// the primary button is a 40 tall pill
+button[variant='contained'] {
+    height: 40;
+}
+
+.sheetHeaderTitle {
+    font-size: 22;
+    margin-left: 8;
+}
+
+// a tonal chip: the surface has no glass here
+.cardChip {
+    background-color: var(--colorPrimaryContainer);
+    border-color: transparent;
+    border-radius: 11;
+    border-width: 1;
+}
+
+.cardsEmptyIcon {
+    background-color: var(--colorPrimaryContainer);
+    border-color: transparent;
+    border-radius: 30;
+    border-width: 1;
+}
+
+// a field: 56 tall and 4 around
+.formRow {
+    height: 64;
+}
+
+// the outline takes the accent while the field has the focus
+textfield[variant='outline'] {
+    floating-color: var(--colorPrimary);
+    stroke-color: var(--colorPrimary);
+    stroke-inactive-color: var(--colorOutline);
+}
+
+// the floating buttons: a small tonal button at the left of the extended one, both round, with the elevation of floating controls
+.addFab {
+    background-color: var(--colorSecondaryContainer);
+    color: var(--colorOnSecondaryContainer);
+    elevation: 6;
+    font-size: 20;
+    height: 40;
+    margin: 0 0 24 16;
+    padding: 0;
+    shape: round;
+    vertical-align: bottom;
+    width: 40;
+}
+
+.editFab,
+.scanFab {
+    elevation: 6;
+    margin: 0 16 16 12;
+    shape: round;
+}
+
+// the icon of a button takes the font size
+.overlayIconButton {
+    font-size: 24;
+}
+
+// edits the photo it sits on
+.photoEditButton {
+    background-color: var(--colorSecondaryContainer);
+    color: var(--colorOnSecondaryContainer);
+    elevation: 0;
+    font-size: 20;
+    padding: 0;
+}
+
+// a settings section: the accent title over the segmented rows
+.settingsSectionHeader {
+    color: var(--colorPrimary);
+    font-size: 14;
+    font-weight: 500;
+    padding: 20 32 6 32;
+}
