@@ -183,23 +183,18 @@ jobs:
                   export YARN_ENABLE_IMMUTABLE_INSTALLS=false
                   yarn install
 
-            # The project needs the NativeScript CLI fork Akylas/nativescript-cli (it reads runtimePackageName / corePackageName /
-            # webpackPackageName / buildPath from nativescript.config.js; farfromrefug/main and stock npm do not).
-            # Build it; if that fails fall back to the stock CLI from npm.
+            # Same as the upstream release workflow (ossappscollective/app-tools release_android.yml):
+            # published Akylas CLI + yarn as package manager (otherwise ns runs `npm install` for the runtime and fails on "portal:" deps)
             - name: NativeScript CLI
               shell: bash
               run: |
                   set -euo pipefail
-                  if git clone --depth 1 https://github.com/Akylas/nativescript-cli.git "$RUNNER_TEMP/ns-cli" \
-                      && (cd "$RUNNER_TEMP/ns-cli" && npm run setup && npm run build) \
-                      && "$RUNNER_TEMP/ns-cli/bin/ns" --version; then
-                      echo "using the Akylas CLI fork"
-                      echo "$RUNNER_TEMP/ns-cli/bin" >> "$GITHUB_PATH"
-                  else
-                      echo "::warning::CLI fork unavailable, using nativescript@${NS_CLI_VERSION} from npm"
-                      npm install -g "nativescript@${NS_CLI_VERSION}"
-                      ns --version
-                  fi
+                  python3 -m pip install --upgrade pip six || true
+                  npm i -g @akylas/nativescript-cli --ignore-scripts --legacy-peer-deps
+                  ns package-manager set yarn2
+                  ns usage-reporting disable
+                  ns error-reporting disable
+                  ns --version
 
             # `ns` installs the Android runtime with `npm install` unless `<runtime>/package.json` can be resolved from the project.
             # npm cannot handle the yarn "portal:" deps of this project, so that npm install fails ("Command npm failed with exit code 1").
@@ -250,14 +245,22 @@ jobs:
                   EOF2
                   fi
                   set -a; . ./.env.ci; . ./.env.ci.documentscanner; set +a
+                  # normal log level (no trace: it produced 100+ MB logs). Full output goes to build.log,
+                  # on failure only the error lines and the last 120 lines are printed again at the end.
                   ns build android --release --clean \
                       --key-store-path "$PWD/ci/release.keystore" \
                       --key-store-password "$KEYSTORE_PASSWORD" \
                       --key-store-alias "$KEYSTORE_ALIAS" \
                       --key-store-alias-password "$KEYSTORE_PASSWORD" \
                       --env.adhoc --env.playStoreBuild=0 --env.sentry=0 --env.sourceMap=0 \
-                      --log trace \
-                      --gradleArgs=-PabiFilters="$ABI"
+                      --gradleArgs=-PabiFilters="$ABI" 2>&1 | tee build.log \
+                  || {
+                      echo "================ BUILD FAILED: error lines ================"
+                      grep -nE "ERROR|error:|FAILED|Exception|What went wrong|Could not|Cannot find|not found" build.log | tail -40 | cut -c1-300 || true
+                      echo "================ last 120 lines ================"
+                      tail -n 120 build.log | cut -c1-300
+                      exit 1
+                  }
 
             - name: Collect APK
               id: apk
