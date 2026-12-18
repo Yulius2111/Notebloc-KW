@@ -200,6 +200,37 @@ jobs:
                       ns --version
                   fi
 
+            # `ns` installs the Android runtime with `npm install` unless `<runtime>/package.json` can be resolved from the project.
+            # npm cannot handle the yarn "portal:" deps of this project, so that npm install fails ("Command npm failed with exit code 1").
+            # Make sure the runtime is resolvable (yarn already installed it) so ns skips the npm install.
+            - name: Check Android runtime
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  node - <<'JS'
+                  const fs = require('fs'), path = require('path');
+                  const name = '@nativescript/android-quickjs-ng';
+                  const dir = path.join(process.cwd(), 'node_modules', name);
+                  if (!fs.existsSync(dir)) {
+                      console.log('::error::' + name + ' is not in node_modules');
+                      console.log(fs.existsSync('node_modules/@nativescript') ? fs.readdirSync('node_modules/@nativescript') : 'no node_modules/@nativescript');
+                      process.exit(1);
+                  }
+                  console.log('package dir:', fs.readdirSync(dir));
+                  const pj = path.join(dir, 'package.json');
+                  const pkg = JSON.parse(fs.readFileSync(pj, 'utf8'));
+                  console.log('version:', pkg.version, 'exports:', JSON.stringify(pkg.exports));
+                  const resolves = () => { try { return require.resolve(name + '/package.json', { paths: [process.cwd()] }); } catch (e) { console.log('resolve failed:', e.code || e.message); return null; } };
+                  if (!resolves() && pkg.exports && typeof pkg.exports === 'object') {
+                      pkg.exports['./package.json'] = './package.json';
+                      fs.writeFileSync(pj, JSON.stringify(pkg, null, 2));
+                      console.log('patched exports to expose ./package.json');
+                  }
+                  const r = resolves();
+                  if (!r) { console.log('::error::runtime still not resolvable'); process.exit(1); }
+                  console.log('resolved:', r, 'framework dir exists:', fs.existsSync(path.join(path.dirname(r), 'framework')));
+                  JS
+
             - name: Build APK
               shell: bash
               run: |
@@ -224,6 +255,7 @@ jobs:
                       --key-store-alias "$KEYSTORE_ALIAS" \
                       --key-store-alias-password "$KEYSTORE_PASSWORD" \
                       --env.adhoc --env.playStoreBuild=0 --env.sentry=0 --env.sourceMap=0 \
+                      --log trace \
                       --gradleArgs=-PabiFilters="$ABI"
 
             - name: Collect APK
