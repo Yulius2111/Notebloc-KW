@@ -71,6 +71,8 @@ jobs:
                   git config user.name "github-actions[bot]"
                   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                   git add -A
+                  # .gitignore has ".env*" which also hides .env.ci.documentscanner: force-add the CI env files
+                  git add -f .env.ci .env.ci.* 2>/dev/null || true
                   if git diff --cached --quiet; then
                       echo "Nothing changed after extraction"
                   else
@@ -188,7 +190,7 @@ jobs:
               run: |
                   set -euo pipefail
                   if git clone --depth 1 https://github.com/farfromrefug/nativescript-cli.git "$RUNNER_TEMP/ns-cli" \
-                      && (cd "$RUNNER_TEMP/ns-cli" && npm run setup) \
+                      && (cd "$RUNNER_TEMP/ns-cli" && npm run setup && npx tsc) \
                       && "$RUNNER_TEMP/ns-cli/bin/ns" --version; then
                       echo "using the farfromrefug CLI fork"
                       echo "$RUNNER_TEMP/ns-cli/bin" >> "$GITHUB_PATH"
@@ -202,6 +204,19 @@ jobs:
               shell: bash
               run: |
                   set -euo pipefail
+                  # .env.ci.documentscanner is gitignored upstream (".env*"), so it may be missing when no zip was extracted
+                  if [[ ! -f .env.ci.documentscanner ]]; then
+                      echo "::warning::.env.ci.documentscanner missing, recreating it"
+                      cat > .env.ci.documentscanner <<'EOF2'
+                  IOS_APP_ID=6472918564
+                  APP_ID=com.akylas.documentscanner
+                  APP_BUILD_PATH=build/documentscanner
+                  APP_RESOURCES=App_Resources/documentscanner
+                  SUPPLY_METADATA_PATH=metadata/com.akylas.documentscanner
+                  TAG_PREFIX="com.akylas.documentscanner/"
+                  IGNORE_APP_SCOPE="cardwallet"
+                  EOF2
+                  fi
                   set -a; . ./.env.ci; . ./.env.ci.documentscanner; set +a
                   ns build android --release --clean \
                       --key-store-path "$PWD/ci/release.keystore" \
