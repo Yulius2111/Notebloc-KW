@@ -294,6 +294,23 @@ jobs:
                       print('patched:', path)
                   PY
 
+            # The cached libopencv_core.a was built with a newer OpenMP runtime and references __kmpc_dispatch_deinit,
+            # which the libomp of NDK 27 does not have ("ld.lld: error: undefined symbol: __kmpc_dispatch_deinit").
+            # It only frees internal OpenMP buffers, so an empty weak definition is enough (ignored if the NDK has the real one).
+            - name: Stub OpenMP symbol for NDK 27
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  for f in cpp/android_utils.cpp plugin-nativeprocessor/platforms/android/cpp/android_utils.cpp; do
+                      [[ -f "$f" ]] || continue
+                      if grep -q __kmpc_dispatch_deinit "$f"; then
+                          echo "already stubbed: $f"
+                          continue
+                      fi
+                      printf '\nextern "C" __attribute__((weak)) void __kmpc_dispatch_deinit(void*, int) {}\n' >> "$f"
+                      echo "stubbed: $f"
+                  done
+
             - name: Build APK
               shell: bash
               run: |
