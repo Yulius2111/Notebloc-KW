@@ -1,0 +1,240 @@
+name: build-apk
+
+# Upload a project .zip to the repo root (e.g. OSS-DocumentScanner-main.zip) and this workflow:
+#   1. extracts it into the repo (and commits the sources, removing the zip)
+#   2. builds the Android APK (arm64-v8a, signed with ci/release.keystore)
+#   3. raises the version on EVERY build (versionCode = 10000 + run number) so each new APK installs over the previous one
+#   4. publishes the APK as a GitHub Release "build-<run>" and as a workflow artifact
+#
+# NOTE: the token of a workflow cannot modify .github/workflows, so this file itself is never overwritten by the zip.
+
+on:
+    push:
+        paths:
+            - '*.zip'
+    workflow_dispatch:
+        inputs:
+            zip_name:
+                description: 'Zip to extract (default: the first *.zip at the repo root, skipped if none)'
+                required: false
+                type: string
+
+permissions:
+    contents: write
+
+concurrency:
+    group: build-apk
+    cancel-in-progress: false
+
+env:
+    OPENCV_VERSION: '4.13.0'
+    TESSERACT_VERSION: '5.5.1'
+    NS_CLI_VERSION: 'latest'
+    ABI: 'arm64-v8a' # Tecno Spark is 64-bit. Use "arm64-v8a,armeabi-v7a" for a bigger APK that also runs on 32-bit phones.
+    KEYSTORE_ALIAS: documents
+    KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'nbbak-ci-key' }}
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        timeout-minutes: 170
+        steps:
+            - uses: actions/checkout@v4
+
+            # ------------------------------------------------------------------ 1. auto extract
+            - name: Extract uploaded zip into the repo
+              id: extract
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  shopt -s nullglob
+                  zip_file="${{ inputs.zip_name }}"
+                  if [[ -z "$zip_file" ]]; then
+                      zips=( *.zip )
+                      [[ ${#zips[@]} -gt 0 ]] && zip_file="${zips[0]}"
+                  fi
+                  if [[ -z "$zip_file" || ! -f "$zip_file" ]]; then
+                      echo "No zip to extract, building the sources already in the repo"
+                      echo "extracted=false" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  echo "Extracting $zip_file"
+                  rm -rf .zip_extract && mkdir .zip_extract
+                  unzip -q -o "$zip_file" -d .zip_extract
+                  entries=( .zip_extract/* )
+                  if [[ ${#entries[@]} -eq 1 && -d "${entries[0]}" ]]; then src="${entries[0]}"; else src=".zip_extract"; fi
+                  # .github/workflows is excluded: a workflow token cannot push changes to it
+                  rsync -a --exclude='/.github/workflows/' "$src"/ ./
+                  rm -rf .zip_extract
+                  git rm -q --cached -f "$zip_file" || true
+                  rm -f "$zip_file"
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git add -A
+                  if git diff --cached --quiet; then
+                      echo "Nothing changed after extraction"
+                  else
+                      git commit -q -m "chore: extract $zip_file"
+                      git push
+                  fi
+                  echo "extracted=true" >> "$GITHUB_OUTPUT"
+
+            # ------------------------------------------------------------------ 2. version bump (every build)
+            - name: Raise version
+              id: version
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  gradle=App_Resources/documentscanner/Android/app.gradle
+                  code=$(( 10000 + ${{ github.run_number }} ))
+                  base=$(grep -oP 'versionName "\K[0-9]+(\.[0-9]+)*' "$gradle" | head -1 | cut -d. -f1-3)
+                  name="${base}.${{ github.run_number }}"
+                  sed -i -E "s/versionCode [0-9]+/versionCode ${code}/; s/versionName \"[^\"]*\"/versionName \"${name}\"/" "$gradle"
+                  grep -nE 'versionCode|versionName' "$gradle" | head -2
+                  echo "code=$code" >> "$GITHUB_OUTPUT"
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
+
+            # ------------------------------------------------------------------ 3. toolchain
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+            - uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: 17
+            - name: Android SDK / NDK
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  source scripts/native-libs/versions.env
+                  yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+                  # "emulator" + "platform-tools" are required by `ns doctor`: without the emulator executable it
+                  # reports "Android SDK is not installed or is not configured properly" and `ns build` aborts (exit 127)
+                  "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NATIVE_LIBS_NDK_VERSION" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" >/dev/null
+                  # safety net: the doctor only checks that the emulator executable exists, we never run it
+                  if [[ ! -x "$ANDROID_HOME/emulator/emulator" ]]; then
+                      echo "::warning::emulator not installed by sdkmanager, creating a stub for ns doctor"
+                      mkdir -p "$ANDROID_HOME/emulator"
+                      printf '#!/bin/sh\nexit 0\n' > "$ANDROID_HOME/emulator/emulator"
+                      chmod +x "$ANDROID_HOME/emulator/emulator"
+                  fi
+                  echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NATIVE_LIBS_NDK_VERSION" >> "$GITHUB_ENV"
+                  echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+            # git submodules are not part of a zip: clone them from .gitmodules
+            - name: Fetch submodules (tools, zxingcpp)
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | while read -r key path; do
+                      name="${key#submodule.}"; name="${name%.path}"
+                      url=$(git config -f .gitmodules --get "submodule.${name}.url")
+                      if [[ -z "$(ls -A "$path" 2>/dev/null)" ]]; then
+                          echo "clone $url -> $path"
+                          rm -rf "$path"
+                          git clone --depth 1 "$url" "$path"
+                          rm -rf "$path/.git"
+                      fi
+                      echo "/$path" >> .git/info/exclude
+                  done
+
+            # OpenCV + Tesseract are not in git: download the prebuilt release, build them only if it does not exist
+            - name: Cache native libs
+              id: nativelibs
+              uses: actions/cache/restore@v4
+              with:
+                  path: |
+                      opencv/android
+                      tesseract/android
+                  key: native-libs-android-${{ env.OPENCV_VERSION }}-${{ env.TESSERACT_VERSION }}-${{ hashFiles('scripts/native-libs/**') }}
+            - name: Native libs (OpenCV, Tesseract)
+              if: steps.nativelibs.outputs.cache-hit != 'true'
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  if scripts/native-libs/fetch.sh "$OPENCV_VERSION" "$TESSERACT_VERSION" android; then
+                      echo "native libs downloaded"
+                  else
+                      echo "::warning::prebuilt native libs not found, building them (slow)"
+                      scripts/native-libs/build.sh "$OPENCV_VERSION" "$TESSERACT_VERSION" android
+                      tar -xzf build/native-libs/out/native-libs-android-*.tar.gz -C .
+                  fi
+                  ls opencv/android tesseract/android
+            # saved right away (not at the end of the job) so a later failure does not throw away the slow native build
+            - name: Save native libs cache
+              if: steps.nativelibs.outputs.cache-hit != 'true'
+              uses: actions/cache/save@v4
+              with:
+                  path: |
+                      opencv/android
+                      tesseract/android
+                  key: native-libs-android-${{ env.OPENCV_VERSION }}-${{ env.TESSERACT_VERSION }}-${{ hashFiles('scripts/native-libs/**') }}
+
+            # ------------------------------------------------------------------ 4. build
+            - name: Install dependencies
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  corepack enable
+                  export YARN_ENABLE_IMMUTABLE_INSTALLS=false
+                  yarn install
+
+            # The README of the project says it needs the (unreleased) NativeScript CLI fork farfromrefug/nativescript-cli.
+            # Build it; if that fails fall back to the stock CLI from npm.
+            - name: NativeScript CLI
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if git clone --depth 1 https://github.com/farfromrefug/nativescript-cli.git "$RUNNER_TEMP/ns-cli" \
+                      && (cd "$RUNNER_TEMP/ns-cli" && npm run setup) \
+                      && "$RUNNER_TEMP/ns-cli/bin/ns" --version; then
+                      echo "using the farfromrefug CLI fork"
+                      echo "$RUNNER_TEMP/ns-cli/bin" >> "$GITHUB_PATH"
+                  else
+                      echo "::warning::CLI fork unavailable, using nativescript@${NS_CLI_VERSION} from npm"
+                      npm install -g "nativescript@${NS_CLI_VERSION}"
+                      ns --version
+                  fi
+
+            - name: Build APK
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  set -a; . ./.env.ci; . ./.env.ci.documentscanner; set +a
+                  ns build android --release --clean \
+                      --key-store-path "$PWD/ci/release.keystore" \
+                      --key-store-password "$KEYSTORE_PASSWORD" \
+                      --key-store-alias "$KEYSTORE_ALIAS" \
+                      --key-store-alias-password "$KEYSTORE_PASSWORD" \
+                      --env.adhoc --env.playStoreBuild=0 --env.sentry=0 --env.sourceMap=0 \
+                      --gradleArgs=-PabiFilters="$ABI"
+
+            - name: Collect APK
+              id: apk
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  mkdir -p out
+                  apk=$(find build -path '*outputs/apk*' -name '*.apk' ! -name '*unsigned*' | head -1)
+                  [[ -n "$apk" ]] || { echo "::error::no APK produced"; exit 1; }
+                  final="out/DocumentScanner-${{ steps.version.outputs.name }}-arm64.apk"
+                  cp "$apk" "$final"
+                  echo "path=$final" >> "$GITHUB_OUTPUT"
+                  ls -la out
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: apk-${{ steps.version.outputs.name }}
+                  path: out/*.apk
+
+            # ------------------------------------------------------------------ 5. publish
+            - name: GitHub Release
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh release create "build-${{ github.run_number }}" "${{ steps.apk.outputs.path }}" \
+                      --title "DocumentScanner ${{ steps.version.outputs.name }}" \
+                      --notes "versionCode ${{ steps.version.outputs.code }} - install over the previous build (same signature)."
